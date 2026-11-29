@@ -747,7 +747,10 @@ private fun ProviderConfigureGoogle(
 
     if (!useServiceAccount) {
         ProviderCredentialsCard(provider, onEdit)
-        ProviderProtocolCard(provider, onEdit)
+        // Vertex 只认 Gemini 的原生接口，不放开协议选择
+        if (!provider.vertexAI) {
+            ProviderProtocolCard(provider, onEdit)
+        }
     }
 
     if (!provider.vertexAI) {
