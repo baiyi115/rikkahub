@@ -19,6 +19,8 @@ data class Model(
     val providerOverwrite: ProviderSetting? = null,
     // 上下文窗口大小(token)
     val contextLength: Int = 1_000_000,
+    // 这个模型走哪种协议；为空时跟随提供商的默认协议
+    val apiProtocol: ApiProtocol? = null,
 )
 
 /**

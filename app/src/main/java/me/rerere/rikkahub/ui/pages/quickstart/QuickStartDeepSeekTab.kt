@@ -53,7 +53,7 @@ internal fun QuickStartDeepSeekTab(vm: QuickStartVM) {
     val assistantName = settings.getCurrentAssistant().name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }
     val deepSeekProvider = settings.providers.find { it.id == DEEPSEEK_PROVIDER_ID } as? ProviderSetting.ApiKey
     val deepSeekReady = deepSeekProvider != null && deepSeekProvider.enabled &&
-        deepSeekProvider.apiKey.isNotBlank() && deepSeekProvider.models.isNotEmpty()
+        deepSeekProvider.effectiveCredentials().any { it.enabled } && deepSeekProvider.models.isNotEmpty()
     val imported = importState is UiState.Success
 
     val pickZipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

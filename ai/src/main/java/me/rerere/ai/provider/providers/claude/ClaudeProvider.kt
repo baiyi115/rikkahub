@@ -40,8 +40,10 @@ import me.rerere.ai.provider.ImageGenerationParams
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Provider
+import me.rerere.ai.provider.ProviderHttpException
 import me.rerere.ai.provider.ProviderQuota
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.withHttpStatus
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.providers.PartGroup
@@ -297,10 +299,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
     ): TextGenerationResult {
         val requestBody = buildMessageRequest(providerSetting, messages, params)
         val request = Request.Builder()
-            .url("${providerSetting.baseUrl}/messages")
+            .url("${providerSetting.baseUrl}${providerSetting.messagesPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
-            .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
+            .applyClaudeAuth(providerSetting)
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .configureReferHeaders(providerSetting.baseUrl)
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
@@ -310,7 +312,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+            throw ProviderHttpException(
+                code = response.code,
+                message = "Failed to get response: ${response.code} ${response.body?.string()}",
+            )
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -347,10 +352,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
     ): Flow<StreamChunk> = callbackFlow {
         val requestBody = buildMessageRequest(providerSetting, messages, params, stream = true)
         val request = Request.Builder()
-            .url("${providerSetting.baseUrl}/messages")
+            .url("${providerSetting.baseUrl}${providerSetting.messagesPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
-            .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
+            .applyClaudeAuth(providerSetting)
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .addHeader("Content-Type", "application/json")
             .configureReferHeaders(providerSetting.baseUrl)
@@ -408,7 +413,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                     Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
                     e.printStackTrace()
                 } finally {
-                    close(exception)
+                    close(exception.withHttpStatus(response))
                 }
             }
 
@@ -426,6 +431,16 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         }
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
+
+    /** 官方示例已改用 Bearer，x-api-key 仍受支持；中转站两种都可能只认其中一种 */
+    private fun Request.Builder.applyClaudeAuth(providerSetting: ProviderSetting.Claude): Request.Builder {
+        val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
+        return if (providerSetting.useBearerAuth) {
+            addHeader("Authorization", "Bearer $key")
+        } else {
+            addHeader("x-api-key", key)
+        }
+    }
 
     private fun buildMessageRequest(
         providerSetting: ProviderSetting.Claude,

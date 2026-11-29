@@ -50,9 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.compose.ui.util.fastForEachIndexed
+import me.rerere.ai.provider.ApiProtocol
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
-import me.rerere.ai.provider.supportsBuiltInSearch
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.preferredProtocol
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiSearch02
 import me.rerere.hugeicons.stroke.ArrowLeft01
@@ -178,7 +180,13 @@ private fun SearchPicker(
     val navBackStack = LocalNavController.current
 
     val provider = model?.findProvider(settings.providers)
-    val supportsBuiltInSearch = provider?.supportsBuiltInSearch == true
+    // 自填地址的提供商只有 Responses 协议带内置搜索，具体看模型最终走哪种协议
+    val supportsBuiltInSearch = when (provider) {
+        null -> false
+        is ProviderSetting.ApiKey ->
+            model != null && model.preferredProtocol(provider) != ApiProtocol.CHAT_COMPLETIONS
+        else -> true
+    }
     val currentMode = searchModeOf(enableSearch, model)
     // 模型支持内置搜索，或已开启内置搜索（后者保证残留状态也能被关闭）时显示模型搜索选项
     val showModelSearch = model != null && (supportsBuiltInSearch || currentMode == SearchMode.BUILT_IN)

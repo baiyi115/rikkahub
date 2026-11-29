@@ -31,10 +31,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import me.rerere.ui.toast.ToastType
+import me.rerere.ai.provider.ApiCredential
+import me.rerere.ai.provider.ApiProtocol
 import me.rerere.ai.provider.ClaudePromptCacheTtl
+import me.rerere.ai.provider.KeyRotation
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ProviderQuota
 import me.rerere.ai.provider.UsageWindow
+import me.rerere.ai.provider.displayName
 import me.rerere.ai.provider.supportsQuota
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.account.AccountLoginStatus
@@ -43,10 +47,12 @@ import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
 import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.DashboardSpeed02
 import me.rerere.hugeicons.stroke.FileImport
+import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Login03
 import me.rerere.hugeicons.stroke.Logout03
 import me.rerere.hugeicons.stroke.Refresh03
@@ -148,24 +154,26 @@ fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSettin
     }
     val convertedBaseUrl = source?.baseUrl?.convertToTargetBaseUrl(targetDefaultBaseUrl) ?: targetDefaultBaseUrl
 
+    // 密钥和它们各自的协议与提供商类型无关，切换类型时原样带走
+    val credentials = source?.credentials.orEmpty()
     val converted: ProviderSetting.ApiKey = when (type) {
         ProviderSetting.OpenAI::class -> ProviderSetting.OpenAI(
             id = this.id, enabled = this.enabled, name = this.name, models = this.models,
             customHeaders = this.customHeaders, builtIn = this.builtIn,
             description = this.description, shortDescription = this.shortDescription,
-            apiKey = apiKey, baseUrl = convertedBaseUrl
+            apiKey = apiKey, baseUrl = convertedBaseUrl, credentials = credentials
         )
         ProviderSetting.Google::class -> ProviderSetting.Google(
             id = this.id, enabled = this.enabled, name = this.name, models = this.models,
             customHeaders = this.customHeaders, builtIn = this.builtIn,
             description = this.description, shortDescription = this.shortDescription,
-            apiKey = apiKey, baseUrl = convertedBaseUrl
+            apiKey = apiKey, baseUrl = convertedBaseUrl, credentials = credentials
         )
         ProviderSetting.Claude::class -> ProviderSetting.Claude(
             id = this.id, enabled = this.enabled, name = this.name, models = this.models,
             customHeaders = this.customHeaders, builtIn = this.builtIn,
             description = this.description, shortDescription = this.shortDescription,
-            apiKey = apiKey, baseUrl = convertedBaseUrl
+            apiKey = apiKey, baseUrl = convertedBaseUrl, credentials = credentials
         )
         else -> error("Unsupported provider type: $type")
     }
@@ -293,28 +301,175 @@ private fun CardGroupScope.nameItem(
     onValueChange = { onEdit(provider.copyProvider(name = it)) },
 )
 
-private fun CardGroupScope.apiKeyItem(
-    apiKey: String,
-    onValueChange: (String) -> Unit,
-) = textFieldItem(
-    label = R.string.setting_provider_page_api_key,
-    value = apiKey,
-    onValueChange = { onValueChange(it.trim()) },
-    secret = true,
-    maxLines = 3,
-)
+// 设置加载时旧版单字段密钥已经展开成凭据，这里再兜底一次，保证老数据也能列出、编辑
+private fun ProviderSetting.ApiKey.uiCredentials(): List<ApiCredential> =
+    if (credentials.isNotEmpty()) credentials else effectiveCredentials()
+
+private fun ProviderSetting.ApiKey.commitCredentials(credentials: List<ApiCredential>): ProviderSetting =
+    withCredentials(credentials).withApiKey("")
+
+// 一个提供商下的密钥列表：每条密钥可以单独选协议，点进去编辑
+@Composable
+private fun ProviderCredentialsCard(
+    provider: ProviderSetting.ApiKey,
+    onEdit: (ProviderSetting) -> Unit,
+) {
+    var sheetOpen by remember { mutableStateOf(false) }
+    var sheetCredential by remember { mutableStateOf<ApiCredential?>(null) }
+    val credentials = provider.uiCredentials()
+
+    CardGroup(title = { Text(stringResource(R.string.setting_provider_page_api_keys)) }) {
+        if (credentials.isEmpty()) {
+            item(
+                headlineContent = { Text(stringResource(R.string.setting_provider_page_api_key_empty)) },
+                supportingContent = {
+                    Text(stringResource(R.string.setting_provider_page_api_key_empty_desc))
+                },
+            )
+        }
+        credentials.forEach { credential ->
+            val protocol = credential.protocol ?: provider.baseProtocol
+            item(
+                onClick = {
+                    sheetCredential = credential
+                    sheetOpen = true
+                },
+                leadingContent = { CardGroupIcon(HugeIcons.Key01) },
+                overlineContent = { Text(protocol.displayName()) },
+                supportingContent = if (credential.enabled) null else {
+                    { Text(stringResource(R.string.setting_provider_page_disabled)) }
+                },
+                trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                headlineContent = { Text(credential.displayName) },
+            )
+        }
+        item(
+            onClick = {
+                sheetCredential = null
+                sheetOpen = true
+            },
+            leadingContent = { CardGroupIcon(HugeIcons.Add01) },
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_api_key_add)) },
+        )
+    }
+
+    if (sheetOpen) {
+        CredentialEditSheet(
+            provider = provider,
+            credential = sheetCredential,
+            onDismiss = { sheetOpen = false },
+            onDelete = {
+                val id = sheetCredential?.id
+                sheetOpen = false
+                if (id != null) {
+                    onEdit(provider.commitCredentials(credentials.filterNot { it.id == id }))
+                }
+            },
+            onCommit = { updated ->
+                sheetOpen = false
+                val next = if (credentials.any { it.id == updated.id }) {
+                    credentials.map { if (it.id == updated.id) updated else it }
+                } else {
+                    credentials + updated
+                }
+                onEdit(provider.commitCredentials(next))
+            },
+        )
+    }
+}
+
+// 默认协议、多密钥轮换方式，以及按协议单独配置的地址
+@Composable
+private fun ProviderProtocolCard(
+    provider: ProviderSetting.ApiKey,
+    onEdit: (ProviderSetting) -> Unit,
+) {
+    val credentials = provider.uiCredentials()
+    val usedProtocols = (credentials.mapNotNull { it.protocol } + provider.baseProtocol).distinct()
+
+    CardGroup(title = { Text(stringResource(R.string.setting_provider_page_protocol)) }) {
+        formItem(
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_base_protocol)) },
+            supportingContent = {
+                Text(stringResource(R.string.setting_provider_page_base_protocol_desc))
+            },
+        ) {
+            ConnectedChoiceButtons(
+                options = ApiProtocol.entries,
+                selected = provider.baseProtocol,
+                onSelect = { onEdit(provider.withBaseProtocol(it)) },
+            ) { protocol, selected ->
+                ConnectedChoiceLabel(text = protocol.displayName(), selected = selected)
+            }
+        }
+        formItem(
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_key_rotation)) },
+        ) {
+            ConnectedChoiceButtons(
+                options = KeyRotation.entries,
+                selected = provider.keyRotation,
+                onSelect = { onEdit(provider.withKeyRotation(it)) },
+            ) { rotation, selected ->
+                ConnectedChoiceLabel(text = rotation.label(), selected = selected)
+            }
+        }
+    }
+
+    if (usedProtocols.size > 1) {
+        CardGroup(title = { Text(stringResource(R.string.setting_provider_page_protocol_base_urls)) }) {
+            usedProtocols.forEach { protocol ->
+                formItem(
+                    headlineContent = {
+                        Text(
+                            stringResource(
+                                R.string.setting_provider_page_protocol_base_url,
+                                protocol.displayName(),
+                            )
+                        )
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.setting_provider_page_protocol_base_url_hint))
+                    },
+                ) {
+                    OutlinedTextField(
+                        value = provider.protocolBaseUrls[protocol].orEmpty(),
+                        onValueChange = { value ->
+                            val urls = provider.protocolBaseUrls.toMutableMap()
+                            if (value.isBlank()) urls.remove(protocol) else urls[protocol] = value.trim()
+                            onEdit(provider.withProtocolBaseUrls(urls))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        isError = provider.protocolBaseUrls[protocol]
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { !it.isValidBaseUrl() } == true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyRotation.label(): String = when (this) {
+    KeyRotation.CONVERSATION_FIXED -> stringResource(R.string.setting_provider_page_key_rotation_conversation)
+    KeyRotation.PER_REQUEST -> stringResource(R.string.setting_provider_page_key_rotation_per_request)
+    KeyRotation.ALWAYS_FIRST -> stringResource(R.string.setting_provider_page_key_rotation_first)
+}
 
 @Composable
 private fun ProviderConfigureOpenAI(
     provider: ProviderSetting.OpenAI,
     onEdit: (provider: ProviderSetting) -> Unit
 ) {
-    val toaster = LocalToaster.current
-    val responseAPIWarning = stringResource(R.string.setting_provider_page_response_api_warning)
-
     CardGroup {
         nameItem(provider, onEdit)
-        apiKeyItem(provider.apiKey) { onEdit(provider.copy(apiKey = it)) }
+    }
+
+    ProviderCredentialsCard(provider, onEdit)
+    ProviderProtocolCard(provider, onEdit)
+
+    CardGroup {
         textFieldItem(
             label = R.string.setting_provider_page_api_base_url,
             value = provider.baseUrl,
@@ -326,31 +481,19 @@ private fun ProviderConfigureOpenAI(
         )
         textFieldItem(
             label = R.string.setting_provider_page_api_path,
-            value = if (provider.useResponseApi) provider.responsesPath else provider.chatCompletionsPath,
-            onValueChange = {
-                onEdit(
-                    if (provider.useResponseApi) {
-                        provider.copy(responsesPath = it.trim())
-                    } else {
-                        provider.copy(chatCompletionsPath = it.trim())
-                    }
-                )
-            },
+            value = provider.chatCompletionsPath,
+            onValueChange = { onEdit(provider.copy(chatCompletionsPath = it.trim())) },
+            enabled = !provider.builtIn,
+        )
+        textFieldItem(
+            label = R.string.setting_provider_page_response_api_path,
+            value = provider.responsesPath,
+            onValueChange = { onEdit(provider.copy(responsesPath = it.trim())) },
             enabled = !provider.builtIn,
         )
     }
 
     CardGroup {
-        switchItem(
-            checked = provider.useResponseApi,
-            onCheckedChange = {
-                onEdit(provider.copy(useResponseApi = it))
-                if (it && provider.baseUrl.toHttpUrlOrNull()?.host != "api.openai.com") {
-                    toaster.show(message = responseAPIWarning, type = ToastType.Warning)
-                }
-            },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_response_api)) },
-        )
         switchItem(
             checked = provider.includeHistoryReasoning,
             onCheckedChange = { onEdit(provider.copy(includeHistoryReasoning = it)) },
@@ -512,7 +655,12 @@ private fun ProviderConfigureClaude(
 ) {
     CardGroup {
         nameItem(provider, onEdit)
-        apiKeyItem(provider.apiKey) { onEdit(provider.copy(apiKey = it)) }
+    }
+
+    ProviderCredentialsCard(provider, onEdit)
+    ProviderProtocolCard(provider, onEdit)
+
+    CardGroup {
         textFieldItem(
             label = R.string.setting_provider_page_api_base_url,
             value = provider.baseUrl,
@@ -521,6 +669,16 @@ private fun ProviderConfigureClaude(
             trailingIcon = resetBaseUrlButton(provider) {
                 onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
             },
+        )
+        textFieldItem(
+            label = R.string.setting_provider_page_messages_path,
+            value = provider.messagesPath,
+            onValueChange = { onEdit(provider.copy(messagesPath = it.trim())) },
+        )
+        switchItem(
+            checked = provider.useBearerAuth,
+            onCheckedChange = { onEdit(provider.copy(useBearerAuth = it)) },
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_api_key_bearer)) },
         )
     }
 
@@ -585,10 +743,15 @@ private fun ProviderConfigureGoogle(
 
     CardGroup {
         nameItem(provider, onEdit)
-        if (!useServiceAccount) {
-            apiKeyItem(provider.apiKey) { onEdit(provider.copy(apiKey = it)) }
-        }
-        if (!provider.vertexAI) {
+    }
+
+    if (!useServiceAccount) {
+        ProviderCredentialsCard(provider, onEdit)
+        ProviderProtocolCard(provider, onEdit)
+    }
+
+    if (!provider.vertexAI) {
+        CardGroup {
             textFieldItem(
                 label = R.string.setting_provider_page_api_base_url,
                 value = provider.baseUrl,
