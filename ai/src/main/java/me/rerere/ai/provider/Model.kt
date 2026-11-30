@@ -21,6 +21,8 @@ data class Model(
     val contextLength: Int = 1_000_000,
     // 这个模型走哪种协议；为空时跟随提供商的默认协议
     val apiProtocol: ApiProtocol? = null,
+    // 这个模型是从哪条密钥的模型列表里加进来的；请求时优先用这条密钥
+    val apiCredentialId: Uuid? = null,
 )
 
 /**

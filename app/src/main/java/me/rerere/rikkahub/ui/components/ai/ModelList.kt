@@ -69,6 +69,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.boundCredential
 import me.rerere.ai.provider.filterByKeywords
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -838,6 +839,13 @@ private fun ModelItem(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        // 模型是从哪条密钥加进来的：同一个模型 ID 可能有多条，标出来才知道用的是哪条
+                        model.boundCredential(providerSetting)?.let { credential ->
+                            Tag(type = TagType.INFO) {
+                                Text(credential.displayName)
+                            }
+                        }
+
                         ModelTypeTag(model = model)
 
                         ModelModalityTag(model = model)

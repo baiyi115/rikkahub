@@ -906,6 +906,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_key_add">添加密钥</string>
   <string name="setting_provider_page_api_key_bearer">使用 Authorization: Bearer</string>
+  <string name="setting_provider_page_api_key_deleted">密钥已删除</string>
   <string name="setting_provider_page_api_key_edit">编辑密钥</string>
   <string name="setting_provider_page_api_key_empty">还没有密钥</string>
   <string name="setting_provider_page_api_key_empty_desc">至少添加一个密钥才能使用这个提供商</string>

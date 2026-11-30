@@ -937,6 +937,7 @@
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_key_add">Add Key</string>
   <string name="setting_provider_page_api_key_bearer">Use Authorization: Bearer</string>
+  <string name="setting_provider_page_api_key_deleted">Key deleted</string>
   <string name="setting_provider_page_api_key_edit">Edit Key</string>
   <string name="setting_provider_page_api_key_empty">No keys yet</string>
   <string name="setting_provider_page_api_key_empty_desc">Add at least one key to use this provider.</string>

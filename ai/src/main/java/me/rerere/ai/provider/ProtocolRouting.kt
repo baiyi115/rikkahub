@@ -20,6 +20,17 @@ fun ApiProtocol.displayName(): String = when (this) {
 internal fun ProviderSetting.ApiKey.credentialsFor(protocol: ApiProtocol): List<ApiCredential> =
     effectiveCredentials().filter { it.enabled && (it.protocol ?: baseProtocol) == protocol }
 
+/**
+ * 模型是从哪条密钥的模型列表里加进来的。
+ *
+ * 密钥被删掉或改成别的密钥后返回 null，界面据此提示「密钥已删除」。
+ */
+fun Model.boundCredential(provider: ProviderSetting?): ApiCredential? {
+    val apiKey = provider as? ProviderSetting.ApiKey ?: return null
+    val credentialId = apiCredentialId ?: return null
+    return apiKey.effectiveCredentials().firstOrNull { it.id == credentialId }
+}
+
 /** 这个提供商实际用到的协议，按密钥的配置顺序 */
 internal fun ProviderSetting.ApiKey.enabledProtocols(): List<ApiProtocol> =
     effectiveCredentials()
@@ -134,8 +145,9 @@ internal fun ProviderSetting.ApiKey.endpointFor(
 /**
  * 按协议分发请求的 Provider。
  *
- * 每个方法先确定协议（模型指定 > 第一条启用密钥的协议），再从该协议的密钥里按配置顺序尝试，
- * 用 [endpointFor] 造出协议原生的设置，交给真正的 provider 实现。
+ * 每个方法先确定协议（模型绑定的密钥 > 模型指定的协议 > 第一条启用密钥的协议），再从该协议的密钥里
+ * 按「模型绑定的密钥 > 这个会话上次成功的密钥 > 配置顺序」尝试，用 [endpointFor] 造出协议原生的设置，
+ * 交给真正的 provider 实现。
  * 没有结构化密钥（只有旧版 apiKey 字段）时直接走原来的实现，行为和旧版本完全一致。
  */
 internal class MultiProtocolProvider(
@@ -153,37 +165,43 @@ internal class MultiProtocolProvider(
     private val pins = ConcurrentHashMap<String, Uuid>()
 
     /**
-     * 每个协议各拉一次模型列表再合并，模型上记下它来自哪个协议。
+     * 每条启用的密钥各拉一次模型列表，模型上记下它来自哪条密钥和哪个协议。
      *
      * 这样同一个提供商下配了不同协议的密钥时，用户能看到所有密钥能拿到的模型，
-     * 添加进来后请求也会自动走对应的密钥。
+     * 而且同一个模型 ID 由不同协议的密钥返回时会各出现一条，添加进来后请求也走对应的密钥。
+     * 协议相同的多条密钥返回同一个模型时只保留先出现的那条，避免密钥轮换时列表重复。
      */
     override suspend fun listModels(providerSetting: ProviderSetting): List<Model> {
         val apiKey = providerSetting as? ProviderSetting.ApiKey
-        if (apiKey == null || apiKey.credentials.isEmpty()) {
+        val credentials = apiKey?.effectiveCredentials()?.filter { it.enabled }.orEmpty()
+        if (apiKey == null || credentials.isEmpty()) {
             val modelRoute = fallbackRoute(providerSetting)
             return modelRoute.provider.listModels(modelRoute.setting)
         }
-        val merged = LinkedHashMap<String, Model>()
+        val result = ArrayList<Model>()
+        val seen = HashSet<Pair<ApiProtocol, String>>()
         var lastError: Throwable? = null
-        for (protocol in apiKey.enabledProtocols()) {
-            val credential = apiKey.credentialsFor(protocol).firstOrNull() ?: continue
+        var succeeded = false
+        for (credential in credentials) {
+            val protocol = credential.protocol ?: apiKey.baseProtocol
             val modelRoute = route(apiKey, credential, protocol)
             val models = try {
                 modelRoute.provider.listModels(modelRoute.setting)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                // 某个协议不支持列模型（比如中转站的 Messages 接口）时，其他协议的模型照常显示
+                // 某条密钥不支持列模型（比如中转站的 Messages 接口）时，其他密钥的模型照常显示
                 lastError = e
                 continue
             }
+            succeeded = true
             models.forEach { model ->
-                merged.putIfAbsent(model.modelId, model.copy(apiProtocol = protocol))
+                if (!seen.add(protocol to model.modelId)) return@forEach
+                result += model.copy(apiProtocol = protocol, apiCredentialId = credential.id)
             }
         }
-        if (merged.isEmpty() && lastError != null) throw lastError!!
-        return merged.values.toList()
+        if (!succeeded && lastError != null) throw lastError!!
+        return result
     }
 
     override suspend fun getQuota(providerSetting: ProviderSetting): ProviderQuota? {
@@ -261,7 +279,10 @@ internal class MultiProtocolProvider(
         it.provider.editImage(it.setting, params)
     }
 
-    /** 聊天请求：协议由模型决定，密钥按配置顺序尝试，失败时换下一条 */
+    /**
+     * 聊天请求：协议由模型决定，密钥按「模型绑定的密钥 > 这个会话上次成功的密钥 > 配置顺序」尝试，
+     * 失败时换下一条同协议的密钥。
+     */
     private fun routes(
         providerSetting: ProviderSetting,
         model: Model?,
@@ -274,16 +295,24 @@ internal class MultiProtocolProvider(
         val all = apiKey.credentialsFor(protocol)
         if (all.isEmpty()) {
             val available = apiKey.enabledProtocols().joinToString(", ") { it.displayName() }
+            // 模型是从某条密钥加进来的，但那条密钥被删了或改了协议：说清楚，别让人以为密钥没配
+            val boundHint = model?.apiCredentialId
+                ?.let { id -> apiKey.effectiveCredentials().firstOrNull { it.id == id } }
+                ?.displayName
+                ?.let { "; the key \"$it\" this model was added from no longer uses ${protocol.displayName()}" }
+                .orEmpty()
             error(
-                "No ${protocol.displayName()} credential for this provider; " +
+                "No ${protocol.displayName()} credential for this provider$boundHint; " +
                     "configured protocols: ${available.ifEmpty { "none" }}. " +
                     "Add a ${protocol.displayName()} key to this provider."
             )
         }
-        // 这个会话上次成功的密钥排最前：换过密钥的会话不会每次都先撞失效的那条
-        val pinned = pins[pinKey(apiKey, sessionId)]
-        val ordered = if (pinned != null && all.any { it.id == pinned }) {
-            all.sortedByDescending { it.id == pinned }
+        // 模型绑定的密钥排最前：从哪条密钥加进来的模型就从哪条密钥请求
+        val bound = model?.apiCredentialId?.let { id -> all.firstOrNull { it.id == id } }
+        // 没有绑定时用这个会话上次成功的密钥：换过密钥的会话不会每次都先撞失效的那条
+        val preferred = bound ?: pins[pinKey(apiKey, sessionId)]?.let { id -> all.firstOrNull { it.id == id } }
+        val ordered = if (preferred != null) {
+            all.sortedByDescending { it.id == preferred.id }
         } else {
             all
         }

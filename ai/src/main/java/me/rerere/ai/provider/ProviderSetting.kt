@@ -95,11 +95,23 @@ val ProviderSetting.supportsBuiltInSearch: Boolean
     }
 
 /**
- * 模型实际使用的协议：模型自己指定的优先；模型要用内置搜索但没有指定协议时，
- * 如果这个提供商下有 Responses 密钥就用 Responses，否则用提供商默认协议。
+ * 模型实际使用的协议。
+ *
+ * 从某条密钥的模型列表里加进来的模型，协议跟着那条密钥走（密钥的协议可能后来被改过）；
+ * 其余情况用模型自己指定的协议，最后回落到提供商的默认协议。
+ * 模型要用内置搜索而协议是 Chat Completions 时，有 Responses 密钥就换成 Responses。
  */
 fun Model.preferredProtocol(provider: ProviderSetting?): ApiProtocol {
     val apiKey = provider as? ProviderSetting.ApiKey
+    if (apiKey != null) {
+        apiCredentialId?.let { credentialId ->
+            apiKey.effectiveCredentials()
+                .firstOrNull { it.id == credentialId && it.enabled }
+                ?.let { credential ->
+                    return preferSearchCapable(apiKey, credential.protocol ?: apiKey.baseProtocol)
+                }
+        }
+    }
     apiProtocol?.let { return it }
     if (apiKey == null) {
         return when (provider) {
@@ -108,15 +120,18 @@ fun Model.preferredProtocol(provider: ProviderSetting?): ApiProtocol {
             else -> ApiProtocol.CHAT_COMPLETIONS
         }
     }
-    val defaultProtocol = apiKey.defaultProtocol()
-    val wantsWebSearch = BuiltInTools.Search in tools
-    if (wantsWebSearch &&
-        defaultProtocol == ApiProtocol.CHAT_COMPLETIONS &&
-        apiKey.credentialsFor(ApiProtocol.RESPONSES).isNotEmpty()
-    ) {
-        return ApiProtocol.RESPONSES
-    }
-    return defaultProtocol
+    return preferSearchCapable(apiKey, apiKey.defaultProtocol())
+}
+
+/** 内置搜索只有 Responses API 有，Chat Completions 的模型想用搜索时借一条 Responses 密钥 */
+private fun Model.preferSearchCapable(
+    apiKey: ProviderSetting.ApiKey,
+    protocol: ApiProtocol,
+): ApiProtocol {
+    if (protocol != ApiProtocol.CHAT_COMPLETIONS) return protocol
+    if (BuiltInTools.Search !in tools) return protocol
+    if (apiKey.credentialsFor(ApiProtocol.RESPONSES).isEmpty()) return protocol
+    return ApiProtocol.RESPONSES
 }
 
 @Serializable

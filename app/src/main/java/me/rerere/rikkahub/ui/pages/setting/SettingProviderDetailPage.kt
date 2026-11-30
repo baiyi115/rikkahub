@@ -91,6 +91,7 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.boundCredential
 import me.rerere.ai.provider.displayName
 import me.rerere.ai.provider.filterByKeywords
 import me.rerere.ai.provider.supportsQuota
@@ -489,9 +490,12 @@ private fun ModelList(
     val remoteModels by produceState(RemoteModels(), listKey, refreshCount) {
         value = value.copy(loading = true, error = null)
         value = try {
+            // 按密钥分组后再按模型 ID 排序：同一个模型 ID 可能由不同密钥分别列出，分组不能打散
             val models = providerManager.getProviderByType(listKey)
                 .listModels(listKey)
-                .sortedBy { it.modelId }
+                .groupBy { it.apiCredentialId }
+                .values
+                .flatMap { group -> group.sortedBy { it.modelId } }
             RemoteModels(models = models)
         } catch (e: CancellationException) {
             throw e
@@ -735,6 +739,13 @@ private fun ModelSettingsForm(
     }
 }
 
+/**
+ * 同一个模型 ID 可能由不同密钥的模型列表分别返回，添加时会各存一条；
+ * 判断「已经添加过」要同时看模型 ID 和绑定密钥。
+ */
+private fun Model.sameSource(other: Model): Boolean =
+    modelId == other.modelId && apiCredentialId == other.apiCredentialId
+
 /** 提供商远端的可用模型列表，[error] 不为空时 [models] 是上次成功拿到的结果 */
 private data class RemoteModels(
     val models: List<Model> = emptyList(),
@@ -785,7 +796,7 @@ private fun AddModelButton(
                 onUpdateProvider(
                     parentProvider.copyProvider(
                         models = parentProvider.models + it.filter { model ->
-                            parentProvider.models.none { existing -> existing.modelId == model.modelId }
+                            parentProvider.models.none { existing -> existing.sameSource(model) }
                         }.map { model ->
                             model.copy(
                                 inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
@@ -800,11 +811,12 @@ private fun AddModelButton(
                 onUpdateProvider(
                     parentProvider.copyProvider(
                         models = parentProvider.models.filter { model ->
-                            filteredModels.none { filtered -> filtered.modelId == model.modelId }
+                            filteredModels.none { filtered -> filtered.sameSource(model) }
                         }
                     )
                 )
-            }
+            },
+            parentProvider = parentProvider,
         )
 
         Button(
@@ -906,6 +918,13 @@ private fun AddModelButton(
     }
 }
 
+/** 密钥分组标题：「备注名 · 协议」，没有绑定密钥的旧模型用提供商名 */
+private fun credentialGroupTitle(model: Model, provider: ProviderSetting): String {
+    val name = model.boundCredential(provider)?.displayName
+    val protocol = model.apiProtocol?.displayName()
+    return listOfNotNull(name, protocol).joinToString(" · ").ifEmpty { provider.name }
+}
+
 @Composable
 private fun ModelPicker(
     remoteModels: RemoteModels,
@@ -914,7 +933,8 @@ private fun ModelPicker(
     onModelSelected: (Model) -> Unit,
     onModelDeselected: (Model) -> Unit,
     onAllModelSelected: (List<Model>) -> Unit,
-    onAllModelDeselected: (List<Model>) -> Unit
+    onAllModelDeselected: (List<Model>) -> Unit,
+    parentProvider: ProviderSetting,
 ) {
     var showModal by remember { mutableStateOf(false) }
     if (showModal) {
@@ -954,7 +974,7 @@ private fun ModelPicker(
                     }
 
                     val unselectedCount = filteredModels.count { model ->
-                        selectedModels.none { it.modelId == model.modelId }
+                        selectedModels.none { it.sameSource(model) }
                     }
 
                     TextButton(
@@ -1002,6 +1022,10 @@ private fun ModelPicker(
                     }
                 }
 
+                // 按密钥分组列出：同一个模型 ID 由不同密钥分别返回时，两条各自属于不同的密钥
+                val groupedModels = filteredModels.groupBy { it.apiCredentialId }
+                val showGroupHeaders = groupedModels.size > 1
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1009,68 +1033,84 @@ private fun ModelPicker(
                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                     contentPadding = PaddingValues(8.dp),
                 ) {
-                    itemsIndexed(filteredModels) { index, it ->
-                        Surface(
-                            shape = cardGroupItemShape(index, filteredModels.size),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(
-                                    12.dp
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
-                            ) {
-                                AutoAIIcon(
-                                    it.modelId,
-                                    Modifier.size(32.dp)
+                    groupedModels.forEach { (credentialId, models) ->
+                        if (showGroupHeaders) {
+                            item(key = "credential-$credentialId") {
+                                Text(
+                                    text = credentialGroupTitle(models.first(), parentProvider),
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp),
                                 )
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(
-                                        4.dp
+                            }
+                        }
+                        itemsIndexed(models) { index, it ->
+                            Surface(
+                                shape = cardGroupItemShape(index, models.size),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        12.dp
                                     ),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
                                 ) {
-                                    Text(
-                                        text = it.modelId,
-                                        style = MaterialTheme.typography.titleSmall,
+                                    AutoAIIcon(
+                                        it.modelId,
+                                        Modifier.size(32.dp)
                                     )
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(
+                                            4.dp
+                                        ),
+                                        modifier = Modifier.weight(1f),
                                     ) {
-                                        val modelMeta = remember(it) {
-                                            it.copy(
-                                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
-                                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
-                                                abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
+                                        Text(
+                                            text = it.modelId,
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            val modelMeta = remember(it) {
+                                                it.copy(
+                                                    inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
+                                                    outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
+                                                    abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
+                                                )
+                                            }
+                                            ModelModalityTag(
+                                                model = modelMeta,
+                                            )
+                                            ModelAbilityTag(
+                                                model = modelMeta,
                                             )
                                         }
-                                        ModelModalityTag(
-                                            model = modelMeta,
-                                        )
-                                        ModelAbilityTag(
-                                            model = modelMeta,
-                                        )
                                     }
-                                }
-                                val added = selectedModels.any { model -> model.modelId == it.modelId }
-                                FilledTonalIconToggleButton(
-                                    checked = added,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            onModelSelected(it)
-                                        } else {
-                                            // 从selectedModels中计算出要删除的model，因为删除需要id匹配，而不是ModelId
-                                            onModelDeselected(selectedModels.firstOrNull { model -> model.modelId == it.modelId }
-                                                ?: it)
+                                    val added = selectedModels.any { model -> model.sameSource(it) }
+                                    FilledTonalIconToggleButton(
+                                        checked = added,
+                                        onCheckedChange = { checked ->
+                                            if (checked) {
+                                                onModelSelected(it)
+                                            } else {
+                                                // 从selectedModels中计算出要删除的model，因为删除需要id匹配，而不是ModelId
+                                                onModelDeselected(
+                                                    selectedModels.firstOrNull { model -> model.sameSource(it) }
+                                                        ?: it
+                                                )
+                                            }
                                         }
+                                    ) {
+                                        Icon(if (added) HugeIcons.Tick01 else HugeIcons.Add01, null)
                                     }
-                                ) {
-                                    Icon(if (added) HugeIcons.Tick01 else HugeIcons.Add01, null)
                                 }
                             }
                         }
@@ -1411,9 +1451,21 @@ private fun ModelCard(
                             )
                         }
                     }
-                    model.apiProtocol?.let { protocol ->
-                        Tag(type = TagType.INFO) {
-                            Text(protocol.displayName())
+                    // 从哪条密钥加进来的就标哪条；密钥被删掉后提示一下，请求会退回同协议的其他密钥
+                    val boundCredential = model.boundCredential(parentProvider)
+                    when {
+                        boundCredential != null -> Tag(type = TagType.INFO) {
+                            Text(boundCredential.displayName)
+                        }
+
+                        model.apiCredentialId != null -> Tag(type = TagType.WARNING) {
+                            Text(stringResource(R.string.setting_provider_page_api_key_deleted))
+                        }
+
+                        else -> model.apiProtocol?.let { protocol ->
+                            Tag(type = TagType.INFO) {
+                                Text(protocol.displayName())
+                            }
                         }
                     }
                     ModelTypeTag(model = model)
