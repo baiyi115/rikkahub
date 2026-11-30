@@ -16,10 +16,18 @@ internal fun Settings.withMaterializedCredentials(): Settings = copy(
 )
 
 private fun ProviderSetting.ApiKey.materialized(): ProviderSetting.ApiKey {
-    if (credentials.isNotEmpty()) return syncLegacyProtocol()
-    val legacy = effectiveCredentials()
-    if (legacy.isEmpty()) return syncLegacyProtocol()
-    return withCredentials(legacy).withApiKey("").syncLegacyProtocol()
+    val synced = syncLegacyProtocol()
+    val current = if (synced.credentials.isNotEmpty()) {
+        synced.credentials
+    } else {
+        synced.effectiveCredentials()
+    }
+    if (current.isEmpty()) return synced
+    // 协议固定写在每条密钥上：界面上不再有「跟随提供商」这一层，旧数据也在这里补齐
+    val filled = current.map { credential ->
+        if (credential.protocol == null) credential.copy(protocol = synced.baseProtocol) else credential
+    }
+    return synced.withCredentials(filled).withApiKey("")
 }
 
 /**

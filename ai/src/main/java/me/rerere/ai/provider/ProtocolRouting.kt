@@ -22,6 +22,17 @@ fun ApiProtocol.displayName(): String = when (this) {
 internal fun ProviderSetting.ApiKey.credentialsFor(protocol: ApiProtocol): List<ApiCredential> =
     effectiveCredentials().filter { it.enabled && (it.protocol ?: baseProtocol) == protocol }
 
+/** 这个提供商实际用到的协议，按密钥的配置顺序 */
+internal fun ProviderSetting.ApiKey.enabledProtocols(): List<ApiProtocol> =
+    effectiveCredentials()
+        .filter { it.enabled }
+        .map { it.protocol ?: baseProtocol }
+        .distinct()
+
+/** 模型没有指定协议时走哪个：第一条启用密钥的协议，没有密钥时用类默认值 */
+internal fun ProviderSetting.ApiKey.defaultProtocol(): ApiProtocol =
+    enabledProtocols().firstOrNull() ?: baseProtocol
+
 /** 协议地址：优先用单独配置的，缺省回落到 baseUrl；Gemini 的地址必须以 /v1beta 结尾 */
 internal fun ProviderSetting.ApiKey.protocolBaseUrl(protocol: ApiProtocol): String {
     protocolBaseUrls[protocol]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.trimEnd('/') }
@@ -146,9 +157,38 @@ internal class MultiProtocolProvider(
     private val pins = ConcurrentHashMap<String, Uuid>()
     private val rotation = AtomicInteger()
 
+    /**
+     * 每个协议各拉一次模型列表再合并，模型上记下它来自哪个协议。
+     *
+     * 这样同一个提供商下配了不同协议的密钥时，用户能看到所有密钥能拿到的模型，
+     * 添加进来后请求也会自动走对应的密钥。
+     */
     override suspend fun listModels(providerSetting: ProviderSetting): List<Model> {
-        val route = fallbackRoute(providerSetting)
-        return route.provider.listModels(route.setting)
+        val apiKey = providerSetting as? ProviderSetting.ApiKey
+        if (apiKey == null || apiKey.credentials.isEmpty()) {
+            val modelRoute = fallbackRoute(providerSetting)
+            return modelRoute.provider.listModels(modelRoute.setting)
+        }
+        val merged = LinkedHashMap<String, Model>()
+        var lastError: Throwable? = null
+        for (protocol in apiKey.enabledProtocols()) {
+            val credential = apiKey.credentialsFor(protocol).firstOrNull() ?: continue
+            val modelRoute = route(apiKey, credential, protocol)
+            val models = try {
+                modelRoute.provider.listModels(modelRoute.setting)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // 某个协议不支持列模型（比如中转站的 Messages 接口）时，其他协议的模型照常显示
+                lastError = e
+                continue
+            }
+            models.forEach { model ->
+                merged.putIfAbsent(model.modelId, model.copy(apiProtocol = protocol))
+            }
+        }
+        if (merged.isEmpty() && lastError != null) throw lastError!!
+        return merged.values.toList()
     }
 
     override suspend fun getQuota(providerSetting: ProviderSetting): ProviderQuota? {
@@ -232,32 +272,28 @@ internal class MultiProtocolProvider(
         val apiKey = providerSetting as? ProviderSetting.ApiKey ?: return listOf(legacyRoute(providerSetting))
         if (apiKey.credentials.isEmpty()) return listOf(legacyRoute(providerSetting))
 
-        val protocol = model?.preferredProtocol(apiKey) ?: apiKey.baseProtocol
+        val protocol = model?.preferredProtocol(apiKey) ?: apiKey.defaultProtocol()
         val all = apiKey.credentialsFor(protocol)
         if (all.isEmpty()) {
-            val available = apiKey.effectiveCredentials()
-                .filter { it.enabled }
-                .map { it.protocol ?: apiKey.baseProtocol }
-                .distinct()
-                .joinToString(", ") { it.displayName() }
+            val available = apiKey.enabledProtocols().joinToString(", ") { it.displayName() }
             error(
                 "No ${protocol.displayName()} credential for this provider; " +
                     "configured protocols: ${available.ifEmpty { "none" }}. " +
-                    "Add a ${protocol.displayName()} key or switch the model's protocol."
+                    "Add a ${protocol.displayName()} key to this provider."
             )
         }
         val first = pickPrimary(apiKey, all, sessionId)
         return (listOf(first) + all.filter { it.id != first.id }).map { route(apiKey, it, protocol) }
     }
 
-    /** 不需要模型上下文的操作（列模型、查额度）：用默认协议的密钥，没有就用任意已有协议的 */
+    /** 不需要模型上下文的操作（查额度）：用第一条启用密钥所在的协议 */
     private fun fallbackRoute(providerSetting: ProviderSetting): Route {
         val apiKey = providerSetting as? ProviderSetting.ApiKey
             ?: return legacyRoute(providerSetting)
         if (apiKey.credentials.isEmpty()) return legacyRoute(providerSetting)
-        val protocol = protocolWithCredentials(apiKey)
+        val protocol = apiKey.defaultProtocol()
+        val credential = apiKey.credentialsFor(protocol).firstOrNull()
             ?: return legacyRoute(providerSetting)
-        val credential = apiKey.credentialsFor(protocol).first()
         return route(apiKey, credential, protocol)
     }
 
@@ -270,14 +306,6 @@ internal class MultiProtocolProvider(
             .firstOrNull { apiKey.credentialsFor(it).isNotEmpty() }
             ?: return fallbackRoute(providerSetting)
         return route(apiKey, apiKey.credentialsFor(protocol).first(), protocol)
-    }
-
-    private fun protocolWithCredentials(apiKey: ProviderSetting.ApiKey): ApiProtocol? {
-        val configured = apiKey.effectiveCredentials().filter { it.enabled }
-        if (configured.any { (it.protocol ?: apiKey.baseProtocol) == apiKey.baseProtocol }) {
-            return apiKey.baseProtocol
-        }
-        return configured.mapNotNull { it.protocol }.distinct().firstOrNull()
     }
 
     private fun pickPrimary(

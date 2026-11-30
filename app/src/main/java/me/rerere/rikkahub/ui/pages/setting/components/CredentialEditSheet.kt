@@ -58,12 +58,13 @@ internal fun CredentialEditSheet(
 ) {
     var name by remember(credential) { mutableStateOf(credential?.name.orEmpty()) }
     var apiKey by remember(credential) { mutableStateOf(credential?.apiKey.orEmpty()) }
-    var protocol by remember(credential) { mutableStateOf(credential?.protocol) }
+    // 每条密钥都要有明确的协议，新建时先选中提供商的默认值
+    var protocol by remember(credential) {
+        mutableStateOf(credential?.protocol ?: provider.baseProtocol)
+    }
     var enabled by remember(credential) { mutableStateOf(credential?.enabled ?: true) }
     var useBearerAuth by remember(credential) { mutableStateOf(credential?.useBearerAuth ?: false) }
     var visible by remember { mutableStateOf(false) }
-
-    val effectiveProtocol = protocol ?: provider.baseProtocol
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -117,13 +118,6 @@ internal fun CredentialEditSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                FilterChip(
-                    selected = protocol == null,
-                    onClick = { protocol = null },
-                    label = {
-                        Text(stringResource(R.string.setting_provider_page_api_key_protocol_default))
-                    },
-                )
                 ApiProtocol.entries.forEach { option ->
                     FilterChip(
                         selected = protocol == option,
@@ -133,7 +127,7 @@ internal fun CredentialEditSheet(
                 }
             }
 
-            if (effectiveProtocol == ApiProtocol.ANTHROPIC_MESSAGES) {
+            if (protocol == ApiProtocol.ANTHROPIC_MESSAGES) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

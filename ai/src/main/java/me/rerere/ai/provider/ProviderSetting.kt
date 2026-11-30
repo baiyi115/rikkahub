@@ -121,14 +121,15 @@ fun Model.preferredProtocol(provider: ProviderSetting?): ApiProtocol {
             else -> ApiProtocol.CHAT_COMPLETIONS
         }
     }
+    val defaultProtocol = apiKey.defaultProtocol()
     val wantsWebSearch = BuiltInTools.Search in tools
     if (wantsWebSearch &&
-        apiKey.baseProtocol == ApiProtocol.CHAT_COMPLETIONS &&
+        defaultProtocol == ApiProtocol.CHAT_COMPLETIONS &&
         apiKey.credentialsFor(ApiProtocol.RESPONSES).isNotEmpty()
     ) {
         return ApiProtocol.RESPONSES
     }
-    return apiKey.baseProtocol
+    return defaultProtocol
 }
 
 @Serializable

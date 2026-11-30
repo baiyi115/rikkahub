@@ -774,8 +774,6 @@
   <string name="setting_mcp_page_transport_type">传输类型</string>
   <string name="setting_mcp_page_transport_type_desc">选择MCP服务器的传输协议类型</string>
   <string name="setting_mcp_page_url_label">URL</string>
-  <string name="setting_model_page_api_protocol">API 协议</string>
-  <string name="setting_model_page_api_protocol_default">跟随提供商（%1$s）</string>
   <string name="setting_model_page_chat_model">聊天模型</string>
   <string name="setting_model_page_chat_model_desc">全局默认的聊天模型</string>
   <string name="setting_model_page_ocr_model">OCR 模型</string>
@@ -914,11 +912,8 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_api_key_enabled">启用</string>
   <string name="setting_provider_page_api_key_name">名称（可选）</string>
   <string name="setting_provider_page_api_key_protocol">协议</string>
-  <string name="setting_provider_page_api_key_protocol_default">跟随提供商</string>
   <string name="setting_provider_page_api_keys">API 密钥</string>
   <string name="setting_provider_page_api_path">API 路径</string>
-  <string name="setting_provider_page_base_protocol">默认协议</string>
-  <string name="setting_provider_page_base_protocol_desc">未单独选择协议的密钥和模型默认使用它</string>
   <string name="setting_provider_page_avaliable_models">可用模型</string>
   <string name="setting_provider_page_balance_info">获取账户余额</string>
   <string name="setting_provider_page_balance_json_key">结果 JSON 键</string>
@@ -940,10 +935,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_filter_example">例如：GPT-3.5</string>
   <string name="setting_provider_page_filter_placeholder">输入模型名称筛选</string>
   <string name="setting_provider_page_image">图片</string>
-  <string name="setting_provider_page_key_rotation">密钥轮换</string>
-  <string name="setting_provider_page_key_rotation_conversation">按会话固定</string>
-  <string name="setting_provider_page_key_rotation_first">始终用第一条</string>
-  <string name="setting_provider_page_key_rotation_per_request">每次请求轮换</string>
   <string name="setting_provider_page_image_model">图像</string>
   <string name="setting_provider_page_image_qr_decode_failed">解析图片中的二维码失败：%s</string>
   <string name="setting_provider_page_import_dialog_message">请选择导入方式：</string>
@@ -954,7 +945,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_location">位置（例如 us-central1）</string>
   <string name="setting_provider_page_model_count">%d个模型</string>
   <string name="setting_provider_page_model_display_name">模型显示名称</string>
-  <string name="setting_provider_page_messages_path">Messages 路径</string>
   <string name="setting_provider_page_model_display_name_placeholder">例如：GPT-3.5, 用于UI显示</string>
   <string name="setting_provider_page_model_id">模型ID</string>
   <string name="setting_provider_page_model_id_placeholder">例如：gpt-3.5-turbo</string>
@@ -968,7 +958,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_output_modality">输出模态</string>
   <string name="setting_provider_page_private_key">私钥</string>
   <string name="setting_provider_page_project_id">项目 ID</string>
-  <string name="setting_provider_page_protocol">协议</string>
   <string name="setting_provider_page_protocol_base_url">%1$s 地址</string>
   <string name="setting_provider_page_protocol_base_url_hint">留空则使用上方的 API 地址</string>
   <string name="setting_provider_page_protocol_base_urls">各协议地址</string>
@@ -977,7 +966,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_qr_decode_failed">解析二维码失败：%s</string>
   <string name="setting_provider_page_reasoning">推理</string>
   <string name="setting_provider_page_response_api">Response API</string>
-  <string name="setting_provider_page_response_api_path">Responses 路径</string>
   <string name="setting_provider_page_response_api_warning">Response API是OpenAI新一代API，大部分提供商并不支持，如果你不知道这是什么，不要开启</string>
   <string name="setting_provider_page_save">保存</string>
   <string name="setting_provider_page_save_success">保存成功</string>

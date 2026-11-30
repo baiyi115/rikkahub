@@ -41,7 +41,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconToggleButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -84,7 +83,6 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import me.rerere.ai.provider.ApiProtocol
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
@@ -670,14 +668,6 @@ private fun ModelSettingsForm(
                         )
 
                         if (model.type == ModelType.CHAT) {
-                            if (parentProvider is ProviderSetting.ApiKey) {
-                                ModelProtocolSelector(
-                                    protocol = model.apiProtocol,
-                                    baseProtocol = parentProvider.baseProtocol,
-                                    onSelect = { onModelChange(model.copy(apiProtocol = it)) },
-                                )
-                            }
-
                             ModalAbilitySelector(
                                 abilities = model.abilities,
                                 onUpdateAbilities = {
@@ -1143,43 +1133,6 @@ private fun ModelTypeSelector(
             ),
             selected = selected,
         )
-    }
-}
-
-// 模型单独指定协议；不选就跟着提供商的默认协议走
-@Composable
-private fun ModelProtocolSelector(
-    protocol: ApiProtocol?,
-    baseProtocol: ApiProtocol,
-    onSelect: (ApiProtocol?) -> Unit,
-) {
-    Text(
-        stringResource(R.string.setting_model_page_api_protocol),
-        style = MaterialTheme.typography.titleSmall
-    )
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        FilterChip(
-            selected = protocol == null,
-            onClick = { onSelect(null) },
-            label = {
-                Text(
-                    stringResource(
-                        R.string.setting_model_page_api_protocol_default,
-                        baseProtocol.displayName(),
-                    )
-                )
-            },
-        )
-        ApiProtocol.entries.forEach { option ->
-            FilterChip(
-                selected = protocol == option,
-                onClick = { onSelect(option) },
-                label = { Text(option.displayName()) },
-            )
-        }
     }
 }
 

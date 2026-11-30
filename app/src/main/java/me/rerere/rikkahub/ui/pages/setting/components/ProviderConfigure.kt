@@ -32,9 +32,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import me.rerere.ui.toast.ToastType
 import me.rerere.ai.provider.ApiCredential
-import me.rerere.ai.provider.ApiProtocol
 import me.rerere.ai.provider.ClaudePromptCacheTtl
-import me.rerere.ai.provider.KeyRotation
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ProviderQuota
 import me.rerere.ai.provider.UsageWindow
@@ -378,42 +376,16 @@ private fun ProviderCredentialsCard(
     }
 }
 
-// 默认协议、多密钥轮换方式，以及按协议单独配置的地址
+// 用了多个协议时，每种协议的地址可以单独配置；只用一个协议时上面的 API Base Url 就够了
 @Composable
-private fun ProviderProtocolCard(
+private fun ProtocolBaseUrlsCard(
     provider: ProviderSetting.ApiKey,
     onEdit: (ProviderSetting) -> Unit,
 ) {
-    val credentials = provider.uiCredentials()
-    val usedProtocols = (credentials.mapNotNull { it.protocol } + provider.baseProtocol).distinct()
-
-    CardGroup(title = { Text(stringResource(R.string.setting_provider_page_protocol)) }) {
-        formItem(
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_base_protocol)) },
-            supportingContent = {
-                Text(stringResource(R.string.setting_provider_page_base_protocol_desc))
-            },
-        ) {
-            ConnectedChoiceButtons(
-                options = ApiProtocol.entries,
-                selected = provider.baseProtocol,
-                onSelect = { onEdit(provider.withBaseProtocol(it)) },
-            ) { protocol, selected ->
-                ConnectedChoiceLabel(text = protocol.displayName(), selected = selected)
-            }
-        }
-        formItem(
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_key_rotation)) },
-        ) {
-            ConnectedChoiceButtons(
-                options = KeyRotation.entries,
-                selected = provider.keyRotation,
-                onSelect = { onEdit(provider.withKeyRotation(it)) },
-            ) { rotation, selected ->
-                ConnectedChoiceLabel(text = rotation.label(), selected = selected)
-            }
-        }
-    }
+    val usedProtocols = provider.uiCredentials()
+        .map { it.protocol ?: provider.baseProtocol }
+        .distinct()
+        .ifEmpty { listOf(provider.baseProtocol) }
 
     if (usedProtocols.size > 1) {
         CardGroup(title = { Text(stringResource(R.string.setting_provider_page_protocol_base_urls)) }) {
@@ -451,25 +423,12 @@ private fun ProviderProtocolCard(
 }
 
 @Composable
-private fun KeyRotation.label(): String = when (this) {
-    KeyRotation.CONVERSATION_FIXED -> stringResource(R.string.setting_provider_page_key_rotation_conversation)
-    KeyRotation.PER_REQUEST -> stringResource(R.string.setting_provider_page_key_rotation_per_request)
-    KeyRotation.ALWAYS_FIRST -> stringResource(R.string.setting_provider_page_key_rotation_first)
-}
-
-@Composable
 private fun ProviderConfigureOpenAI(
     provider: ProviderSetting.OpenAI,
     onEdit: (provider: ProviderSetting) -> Unit
 ) {
     CardGroup {
         nameItem(provider, onEdit)
-    }
-
-    ProviderCredentialsCard(provider, onEdit)
-    ProviderProtocolCard(provider, onEdit)
-
-    CardGroup {
         textFieldItem(
             label = R.string.setting_provider_page_api_base_url,
             value = provider.baseUrl,
@@ -479,19 +438,10 @@ private fun ProviderConfigureOpenAI(
                 onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
             },
         )
-        textFieldItem(
-            label = R.string.setting_provider_page_api_path,
-            value = provider.chatCompletionsPath,
-            onValueChange = { onEdit(provider.copy(chatCompletionsPath = it.trim())) },
-            enabled = !provider.builtIn,
-        )
-        textFieldItem(
-            label = R.string.setting_provider_page_response_api_path,
-            value = provider.responsesPath,
-            onValueChange = { onEdit(provider.copy(responsesPath = it.trim())) },
-            enabled = !provider.builtIn,
-        )
     }
+
+    ProviderCredentialsCard(provider, onEdit)
+    ProtocolBaseUrlsCard(provider, onEdit)
 
     CardGroup {
         switchItem(
@@ -655,12 +605,6 @@ private fun ProviderConfigureClaude(
 ) {
     CardGroup {
         nameItem(provider, onEdit)
-    }
-
-    ProviderCredentialsCard(provider, onEdit)
-    ProviderProtocolCard(provider, onEdit)
-
-    CardGroup {
         textFieldItem(
             label = R.string.setting_provider_page_api_base_url,
             value = provider.baseUrl,
@@ -670,17 +614,10 @@ private fun ProviderConfigureClaude(
                 onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
             },
         )
-        textFieldItem(
-            label = R.string.setting_provider_page_messages_path,
-            value = provider.messagesPath,
-            onValueChange = { onEdit(provider.copy(messagesPath = it.trim())) },
-        )
-        switchItem(
-            checked = provider.useBearerAuth,
-            onCheckedChange = { onEdit(provider.copy(useBearerAuth = it)) },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_api_key_bearer)) },
-        )
     }
+
+    ProviderCredentialsCard(provider, onEdit)
+    ProtocolBaseUrlsCard(provider, onEdit)
 
     CardGroup {
         switchItem(
@@ -743,18 +680,7 @@ private fun ProviderConfigureGoogle(
 
     CardGroup {
         nameItem(provider, onEdit)
-    }
-
-    if (!useServiceAccount) {
-        ProviderCredentialsCard(provider, onEdit)
-        // Vertex 只认 Gemini 的原生接口，不放开协议选择
         if (!provider.vertexAI) {
-            ProviderProtocolCard(provider, onEdit)
-        }
-    }
-
-    if (!provider.vertexAI) {
-        CardGroup {
             textFieldItem(
                 label = R.string.setting_provider_page_api_base_url,
                 value = provider.baseUrl,
@@ -769,6 +695,14 @@ private fun ProviderConfigureGoogle(
                     onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
                 },
             )
+        }
+    }
+
+    if (!useServiceAccount) {
+        ProviderCredentialsCard(provider, onEdit)
+        // Vertex 只认 Gemini 的原生接口，不放开协议地址
+        if (!provider.vertexAI) {
+            ProtocolBaseUrlsCard(provider, onEdit)
         }
     }
 
