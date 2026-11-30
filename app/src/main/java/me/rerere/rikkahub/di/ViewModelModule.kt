@@ -42,6 +42,8 @@ val viewModelModule = module {
             favoriteRepository = get(),
             backgroundShellManager = get(),
             subagentManager = get(),
+            draftStore = get(),
+            appScope = get(),
         )
     }
     viewModelOf(::ChatDrawerVM)

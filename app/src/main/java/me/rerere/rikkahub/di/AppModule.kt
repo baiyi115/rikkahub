@@ -169,6 +169,7 @@ val appModule = module {
             backgroundShellManager = get(),
             localTools = get(),
             subagentManager = get(),
+            draftStore = get(),
         )
     }
 
