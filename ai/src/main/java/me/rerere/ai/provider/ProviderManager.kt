@@ -7,7 +7,6 @@ import me.rerere.ai.provider.providers.google.GoogleProvider
 import me.rerere.ai.provider.providers.grok.GrokProvider
 import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.util.ImageEncodeCache
-import me.rerere.ai.util.KeyRoulette
 import okhttp3.OkHttpClient
 
 /**
@@ -22,7 +21,7 @@ class ProviderManager(
     private val providers = mutableMapOf<String, Provider<*>>()
 
     // API Key 类提供商的请求都经过分发层：按协议选密钥，多协议/多密钥在这里收敛
-    private val dispatcher = MultiProtocolProvider(this, KeyRoulette.lru(context))
+    private val dispatcher = MultiProtocolProvider(this)
 
     init {
         ImageEncodeCache.init(context.cacheDir)

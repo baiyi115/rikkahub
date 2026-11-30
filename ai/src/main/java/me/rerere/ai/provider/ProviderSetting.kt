@@ -55,19 +55,6 @@ enum class ApiProtocol {
     GEMINI_V1BETA,
 }
 
-/** 同一提供商下多个密钥之间怎么选。 */
-@Serializable
-enum class KeyRotation {
-    /** 一个会话固定用一个密钥，请求失败才换下一个：提示词缓存最稳 */
-    CONVERSATION_FIXED,
-
-    /** 每次请求按最近最少使用轮换 */
-    PER_REQUEST,
-
-    /** 始终用第一个可用密钥，失败才换 */
-    ALWAYS_FIRST,
-}
-
 /**
  * 提供商下的一条密钥。
  *
@@ -193,7 +180,6 @@ sealed class ProviderSetting {
             if (useResponseApi) ApiProtocol.RESPONSES else ApiProtocol.CHAT_COMPLETIONS,
         override val protocolBaseUrls: Map<ApiProtocol, String> = emptyMap(),
         override val protocolPaths: Map<ApiProtocol, String> = emptyMap(),
-        override val keyRotation: KeyRotation = KeyRotation.CONVERSATION_FIXED,
     ) : ApiKey() {
         override fun withQuotaQuery(query: QuotaQuery): ApiKey = copy(quotaQuery = query)
 
@@ -205,8 +191,6 @@ sealed class ProviderSetting {
 
         override fun withProtocolBaseUrls(urls: Map<ApiProtocol, String>): ApiKey =
             copy(protocolBaseUrls = urls)
-
-        override fun withKeyRotation(rotation: KeyRotation): ApiKey = copy(keyRotation = rotation)
 
         override fun copyProvider(
             id: Uuid,
@@ -257,7 +241,6 @@ sealed class ProviderSetting {
         override val baseProtocol: ApiProtocol = ApiProtocol.GEMINI_V1BETA,
         override val protocolBaseUrls: Map<ApiProtocol, String> = emptyMap(),
         override val protocolPaths: Map<ApiProtocol, String> = emptyMap(),
-        override val keyRotation: KeyRotation = KeyRotation.CONVERSATION_FIXED,
     ) : ApiKey() {
         override fun withQuotaQuery(query: QuotaQuery): ApiKey = copy(quotaQuery = query)
 
@@ -269,8 +252,6 @@ sealed class ProviderSetting {
 
         override fun withProtocolBaseUrls(urls: Map<ApiProtocol, String>): ApiKey =
             copy(protocolBaseUrls = urls)
-
-        override fun withKeyRotation(rotation: KeyRotation): ApiKey = copy(keyRotation = rotation)
 
         override fun copyProvider(
             id: Uuid,
@@ -319,7 +300,6 @@ sealed class ProviderSetting {
         override val baseProtocol: ApiProtocol = ApiProtocol.ANTHROPIC_MESSAGES,
         override val protocolBaseUrls: Map<ApiProtocol, String> = emptyMap(),
         override val protocolPaths: Map<ApiProtocol, String> = emptyMap(),
-        override val keyRotation: KeyRotation = KeyRotation.CONVERSATION_FIXED,
     ) : ApiKey() {
         override fun withQuotaQuery(query: QuotaQuery): ApiKey = copy(quotaQuery = query)
 
@@ -331,8 +311,6 @@ sealed class ProviderSetting {
 
         override fun withProtocolBaseUrls(urls: Map<ApiProtocol, String>): ApiKey =
             copy(protocolBaseUrls = urls)
-
-        override fun withKeyRotation(rotation: KeyRotation): ApiKey = copy(keyRotation = rotation)
 
         override fun copyProvider(
             id: Uuid,
@@ -378,9 +356,6 @@ sealed class ProviderSetting {
         /** 协议对应的路径，缺省用各协议的标准路径 */
         abstract val protocolPaths: Map<ApiProtocol, String>
 
-        /** 多密钥之间怎么选 */
-        abstract val keyRotation: KeyRotation
-
         abstract fun withQuotaQuery(query: QuotaQuery): ApiKey
 
         abstract fun withCredentials(credentials: List<ApiCredential>): ApiKey
@@ -391,8 +366,6 @@ sealed class ProviderSetting {
         abstract fun withBaseProtocol(protocol: ApiProtocol): ApiKey
 
         abstract fun withProtocolBaseUrls(urls: Map<ApiProtocol, String>): ApiKey
-
-        abstract fun withKeyRotation(rotation: KeyRotation): ApiKey
 
         /** 实际可用的密钥：有配好的就用配好的，否则把旧版 apiKey 拆成一条 */
         fun effectiveCredentials(): List<ApiCredential> {

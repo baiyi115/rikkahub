@@ -6,9 +6,7 @@ import kotlinx.coroutines.flow.flow
 import me.rerere.ai.ui.ImageGenerationItem
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.util.KeyRoulette
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
 
 fun ApiProtocol.displayName(): String = when (this) {
@@ -136,14 +134,12 @@ internal fun ProviderSetting.ApiKey.endpointFor(
 /**
  * 按协议分发请求的 Provider。
  *
- * 每个方法先确定协议（模型指定 > 提供商默认），再从该协议的密钥里选一条，
+ * 每个方法先确定协议（模型指定 > 第一条启用密钥的协议），再从该协议的密钥里按配置顺序尝试，
  * 用 [endpointFor] 造出协议原生的设置，交给真正的 provider 实现。
- * 没有配置密钥（只有旧版 apiKey 字段）或所有密钥都用同一个协议、且模型没指定协议时，
- * 直接走原来的实现，行为和旧版本完全一致。
+ * 没有结构化密钥（只有旧版 apiKey 字段）时直接走原来的实现，行为和旧版本完全一致。
  */
 internal class MultiProtocolProvider(
     private val manager: ProviderManager,
-    private val keyRoulette: KeyRoulette,
 ) : Provider<ProviderSetting> {
 
     private data class Route(
@@ -153,9 +149,8 @@ internal class MultiProtocolProvider(
         val protocol: ApiProtocol,
     )
 
-    /** "提供商 id:会话 id" -> 密钥 id，用于会话固定；只在内存里，进程重启后重新选 */
+    /** "提供商 id:会话 id" -> 上次成功的密钥 id；只在内存里，进程重启后重新选 */
     private val pins = ConcurrentHashMap<String, Uuid>()
-    private val rotation = AtomicInteger()
 
     /**
      * 每个协议各拉一次模型列表再合并，模型上记下它来自哪个协议。
@@ -204,7 +199,9 @@ internal class MultiProtocolProvider(
         var last: Throwable? = null
         for (route in routes(providerSetting, params.model, params.sessionId)) {
             try {
-                return route.provider.generateText(route.setting, messages, params)
+                val result = route.provider.generateText(route.setting, messages, params)
+                rememberPin(providerSetting, params.sessionId, route)
+                return result
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -229,6 +226,7 @@ internal class MultiProtocolProvider(
                     emitted = true
                     emit(chunk)
                 }
+                rememberPin(providerSetting, params.sessionId, route)
                 return@flow
             } catch (e: CancellationException) {
                 throw e
@@ -263,7 +261,7 @@ internal class MultiProtocolProvider(
         it.provider.editImage(it.setting, params)
     }
 
-    /** 聊天请求：协议由模型决定，密钥按轮换策略有序，失败时依次尝试后面的 */
+    /** 聊天请求：协议由模型决定，密钥按配置顺序尝试，失败时换下一条 */
     private fun routes(
         providerSetting: ProviderSetting,
         model: Model?,
@@ -282,8 +280,14 @@ internal class MultiProtocolProvider(
                     "Add a ${protocol.displayName()} key to this provider."
             )
         }
-        val first = pickPrimary(apiKey, all, sessionId)
-        return (listOf(first) + all.filter { it.id != first.id }).map { route(apiKey, it, protocol) }
+        // 这个会话上次成功的密钥排最前：换过密钥的会话不会每次都先撞失效的那条
+        val pinned = pins[pinKey(apiKey, sessionId)]
+        val ordered = if (pinned != null && all.any { it.id == pinned }) {
+            all.sortedByDescending { it.id == pinned }
+        } else {
+            all
+        }
+        return ordered.map { route(apiKey, it, protocol) }
     }
 
     /** 不需要模型上下文的操作（查额度）：用第一条启用密钥所在的协议 */
@@ -308,37 +312,6 @@ internal class MultiProtocolProvider(
         return route(apiKey, apiKey.credentialsFor(protocol).first(), protocol)
     }
 
-    private fun pickPrimary(
-        apiKey: ProviderSetting.ApiKey,
-        candidates: List<ApiCredential>,
-        sessionId: String?,
-    ): ApiCredential {
-        val pinKey = pinKey(apiKey, sessionId)
-        // 已固定的会话优先，固定关系不复存在时重新挑
-        if (apiKey.keyRotation == KeyRotation.CONVERSATION_FIXED) {
-            pins[pinKey]?.let { pinned ->
-                candidates.firstOrNull { it.id == pinned }?.let { return it }
-            }
-        }
-        return when (apiKey.keyRotation) {
-            KeyRotation.ALWAYS_FIRST -> candidates.first()
-
-            // 交给 provider 自己的 LRU 轮换选一条，选出哪条就固定用哪条
-            KeyRotation.PER_REQUEST -> {
-                val keys = candidates.joinToString("\n") { it.apiKey }
-                val picked = keyRoulette.next(keys, apiKey.id.toString())
-                candidates.firstOrNull { it.apiKey == picked }
-                    ?: candidates[rotation.getAndIncrement().mod(candidates.size)]
-            }
-
-            KeyRotation.CONVERSATION_FIXED -> {
-                // 会话会一直累积，固定关系只在内存里有意义，攒多了整体丢掉重新选
-                if (pins.size >= MAX_PINS) pins.clear()
-                candidates.first().also { pins[pinKey] = it.id }
-            }
-        }
-    }
-
     private fun route(
         apiKey: ProviderSetting.ApiKey,
         credential: ApiCredential,
@@ -355,9 +328,16 @@ internal class MultiProtocolProvider(
         (providerSetting as? ProviderSetting.ApiKey)?.baseProtocol ?: ApiProtocol.CHAT_COMPLETIONS,
     )
 
+    /** 记住这个会话成功的密钥，后续请求从它开始；会话会一直累积，攒多了整体丢掉 */
+    private fun rememberPin(providerSetting: ProviderSetting, sessionId: String?, route: Route) {
+        val apiKey = providerSetting as? ProviderSetting.ApiKey ?: return
+        val credential = route.credential ?: return
+        if (pins.size >= MAX_PINS) pins.clear()
+        pins[pinKey(apiKey, sessionId)] = credential.id
+    }
+
     private fun forgetPin(providerSetting: ProviderSetting, sessionId: String?, route: Route) {
         val apiKey = providerSetting as? ProviderSetting.ApiKey ?: return
-        if (apiKey.keyRotation == KeyRotation.PER_REQUEST) return
         val credential = route.credential ?: return
         pins.remove(pinKey(apiKey, sessionId), credential.id)
     }
