@@ -921,7 +921,7 @@ private fun AddModelButton(
 /** 密钥分组标题：「备注名 · 协议」，没有绑定密钥的旧模型用提供商名 */
 private fun credentialGroupTitle(model: Model, provider: ProviderSetting): String {
     val name = model.boundCredential(provider)?.displayName
-    val protocol = model.apiProtocol?.displayName()
+    val protocol = model.apiProtocol?.displayName(provider)
     return listOfNotNull(name, protocol).joinToString(" · ").ifEmpty { provider.name }
 }
 
@@ -1464,7 +1464,7 @@ private fun ModelCard(
 
                         else -> model.apiProtocol?.let { protocol ->
                             Tag(type = TagType.INFO) {
-                                Text(protocol.displayName())
+                                Text(protocol.displayName(parentProvider))
                             }
                         }
                     }

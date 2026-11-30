@@ -334,7 +334,7 @@ private fun ProviderCredentialsCard(
                     sheetOpen = true
                 },
                 leadingContent = { CardGroupIcon(HugeIcons.Key01) },
-                overlineContent = { Text(protocol.displayName()) },
+                overlineContent = { Text(protocol.displayName(provider)) },
                 supportingContent = if (credential.enabled) null else {
                     { Text(stringResource(R.string.setting_provider_page_disabled)) }
                 },

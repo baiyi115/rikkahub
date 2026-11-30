@@ -122,7 +122,7 @@ internal fun CredentialEditSheet(
                     FilterChip(
                         selected = protocol == option,
                         onClick = { protocol = option },
-                        label = { Text(option.displayName()) },
+                        label = { Text(option.displayName(provider)) },
                     )
                 }
             }

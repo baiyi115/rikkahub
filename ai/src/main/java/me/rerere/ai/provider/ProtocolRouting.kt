@@ -16,6 +16,19 @@ fun ApiProtocol.displayName(): String = when (this) {
     ApiProtocol.GEMINI_V1BETA -> "Gemini v1beta"
 }
 
+/**
+ * 协议的显示名，带上提供商上下文。
+ *
+ * Vertex AI 上的 Gemini 和 AI Studio 的 Gemini 请求体一样、地址和鉴权不同，
+ * 标成 `Gemini (Vertex AI)` 免得用户以为一条密钥能两边通用。
+ */
+fun ApiProtocol.displayName(provider: ProviderSetting?): String =
+    if (this == ApiProtocol.GEMINI_V1BETA && (provider as? ProviderSetting.Google)?.vertexAI == true) {
+        "Gemini (Vertex AI)"
+    } else {
+        displayName()
+    }
+
 /** 某协议下可用的密钥，按配置顺序；没有单独写协议的密钥跟随 [ProviderSetting.ApiKey.baseProtocol] */
 internal fun ProviderSetting.ApiKey.credentialsFor(protocol: ApiProtocol): List<ApiCredential> =
     effectiveCredentials().filter { it.enabled && (it.protocol ?: baseProtocol) == protocol }
@@ -49,6 +62,8 @@ internal fun ProviderSetting.ApiKey.protocolBaseUrl(protocol: ApiProtocol): Stri
     return when (protocol) {
         // 原生 Gemini 的地址必须以 /v1beta 结尾；OpenAI 兼容地址（/v1beta/openai）要去掉 /openai
         ApiProtocol.GEMINI_V1BETA -> {
+            // Vertex AI 的地址由 project/location 拼出来，baseUrl 不参与，别给它补 /v1beta
+            if ((this as? ProviderSetting.Google)?.vertexAI == true) return fallback
             val native = fallback.removeSuffix("/openai")
             when {
                 native.isEmpty() -> native
@@ -125,20 +140,29 @@ internal fun ProviderSetting.ApiKey.endpointFor(
                 (this as? ProviderSetting.Claude)?.useBearerAuth == true,
         )
 
-        ApiProtocol.GEMINI_V1BETA -> ProviderSetting.Google(
-            id = id,
-            enabled = enabled,
-            name = name,
-            models = models,
-            quotaQuery = (this as? ProviderSetting.Google)?.quotaQuery
-                ?: QuotaQuery(headers = listOf(CustomHeader("x-goog-api-key", "{{apiKey}}"))),
-            customHeaders = customHeaders,
-            apiKey = credential.apiKey,
-            baseUrl = url,
-            vertexAI = false,
-            useServiceAccount = false,
-            useInteractionsApi = false,
-        )
+        ApiProtocol.GEMINI_V1BETA -> {
+            // Vertex AI 的地址、鉴权和区域都在 GoogleProvider 里按这些字段拼，
+            // 换了密钥也不能把它们丢掉，否则 Vertex 的密钥会被当成 AI Studio 的请求发出去
+            val google = this as? ProviderSetting.Google
+            ProviderSetting.Google(
+                id = id,
+                enabled = enabled,
+                name = name,
+                models = models,
+                quotaQuery = google?.quotaQuery
+                    ?: QuotaQuery(headers = listOf(CustomHeader("x-goog-api-key", "{{apiKey}}"))),
+                customHeaders = customHeaders,
+                apiKey = credential.apiKey,
+                baseUrl = url,
+                vertexAI = google?.vertexAI ?: false,
+                useServiceAccount = google?.useServiceAccount ?: false,
+                privateKey = google?.privateKey.orEmpty(),
+                serviceAccountEmail = google?.serviceAccountEmail.orEmpty(),
+                location = google?.location?.takeIf { it.isNotBlank() } ?: "us-central1",
+                projectId = google?.projectId.orEmpty(),
+                useInteractionsApi = google?.useInteractionsApi ?: false,
+            )
+        }
     }
 }
 

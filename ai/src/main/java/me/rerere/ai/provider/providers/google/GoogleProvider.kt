@@ -140,7 +140,13 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
     override suspend fun listModels(providerSetting: ProviderSetting.Google): List<Model> =
         withContext(Dispatchers.IO) {
-            val url = buildUrl(providerSetting = providerSetting, path = "models?pageSize=100")
+            // Vertex 的模型挂在 publishers/google 下；Express 模式没有 projects/locations 段
+            val path = if (providerSetting.vertexAI) {
+                "publishers/google/models?pageSize=100"
+            } else {
+                "models?pageSize=100"
+            }
+            val url = buildUrl(providerSetting = providerSetting, path = path)
             val request = transformRequest(
                 providerSetting = providerSetting,
                 request = Request.Builder()
@@ -154,6 +160,9 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 val body = response.body?.string() ?: error("empty body")
                 Log.d(TAG, "listModels: $body")
                 val bodyObject = json.parseToJsonElement(body).jsonObject
+                if (providerSetting.vertexAI) {
+                    return@withContext parseVertexModels(bodyObject)
+                }
                 val models = bodyObject["models"]?.jsonArray ?: return@withContext emptyList()
 
                 models.mapNotNull {
@@ -161,13 +170,16 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
                     // 忽略非chat/embedding模型
                     val supportedGenerationMethods =
-                        modelObject["supportedGenerationMethods"]!!.jsonArray
-                            .map { method -> method.jsonPrimitive.content }
+                        modelObject["supportedGenerationMethods"]?.jsonArray
+                            ?.map { method -> method.jsonPrimitive.content }
+                            .orEmpty()
                     if ("generateContent" !in supportedGenerationMethods && "embedContent" !in supportedGenerationMethods) {
                         return@mapNotNull null
                     }
 
-                    val modelId = modelObject["name"]!!.jsonPrimitive.content.substringAfter("/")
+                    val modelId = modelObject["name"]?.jsonPrimitiveOrNull?.contentOrNull
+                        ?.substringAfter("/")
+                        ?: return@mapNotNull null
                     Model(
                         modelId = modelId,
                         // 部分兼容接口不返回 displayName，回退到 modelId
@@ -180,6 +192,35 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 emptyList()
             }
         }
+
+    /**
+     * Vertex 的 publisher 模型列表。
+     *
+     * 这份响应没有 `supportedGenerationMethods`，按模型名前缀挑：gemini/gemma 是对话，
+     * 名字里带 embedding 的是向量；imagen、veo 这类模型选择器里用不上，直接跳过。
+     */
+    private fun parseVertexModels(body: JsonObject): List<Model> {
+        val models = body["publisherModels"]?.jsonArray
+            ?: body["models"]?.jsonArray
+            ?: return emptyList()
+        return models.mapNotNull { element ->
+            val modelObject = element.jsonObject
+            val name = modelObject["name"]?.jsonPrimitiveOrNull?.contentOrNull
+                ?: return@mapNotNull null
+            val modelId = name.substringAfterLast('/')
+            val type = when {
+                "embedding" in modelId -> ModelType.EMBEDDING
+                modelId.startsWith("gemini-") || modelId.startsWith("gemma") -> ModelType.CHAT
+                else -> return@mapNotNull null
+            }
+            Model(
+                modelId = modelId,
+                displayName = modelObject["displayName"]?.jsonPrimitiveOrNull?.contentOrNull
+                    ?.takeIf { it.isNotBlank() } ?: modelId,
+                type = type,
+            )
+        }.distinctBy { it.modelId }
+    }
 
     override suspend fun generateText(
         providerSetting: ProviderSetting.Google,
