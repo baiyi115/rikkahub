@@ -962,6 +962,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_protocol_base_url">%1$s 地址</string>
   <string name="setting_provider_page_protocol_base_url_hint">留空则使用上方的 API 地址</string>
   <string name="setting_provider_page_protocol_base_urls">各协议地址</string>
+  <string name="setting_provider_page_protocol_base_urls_desc">各协议地址不同时才需要展开填写</string>
   <string name="setting_provider_page_provider_override">提供商重写</string>
   <string name="setting_provider_page_provider_override_desc">为此特定模型配置自定义提供商设置。将从父提供商继承通用属性。</string>
   <string name="setting_provider_page_qr_decode_failed">解析二维码失败：%s</string>

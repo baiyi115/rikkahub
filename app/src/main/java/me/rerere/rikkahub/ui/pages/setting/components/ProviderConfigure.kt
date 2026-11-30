@@ -46,6 +46,7 @@ import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.DashboardSpeed02
@@ -376,46 +377,71 @@ private fun ProviderCredentialsCard(
     }
 }
 
-// 用了多个协议时，每种协议的地址可以单独配置；只用一个协议时上面的 API Base Url 就够了
+// 用了多个协议时，每种协议的地址可以单独配置；只用一个协议时上面的 API Base Url 就够了。
+// 默认折叠：多数中转站各协议共用一个地址，只有地址确实不同的才需要展开填
 @Composable
 private fun ProtocolBaseUrlsCard(
     provider: ProviderSetting.ApiKey,
     onEdit: (ProviderSetting) -> Unit,
 ) {
     val usedProtocols = provider.uiCredentials()
+        .filter { it.enabled }
         .map { it.protocol ?: provider.baseProtocol }
         .distinct()
         .ifEmpty { listOf(provider.baseProtocol) }
 
     if (usedProtocols.size > 1) {
-        CardGroup(title = { Text(stringResource(R.string.setting_provider_page_protocol_base_urls)) }) {
-            usedProtocols.forEach { protocol ->
-                formItem(
-                    headlineContent = {
-                        Text(
-                            stringResource(
-                                R.string.setting_provider_page_protocol_base_url,
-                                protocol.displayName(),
-                            )
-                        )
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.setting_provider_page_protocol_base_url_hint))
-                    },
-                ) {
-                    OutlinedTextField(
-                        value = provider.protocolBaseUrls[protocol].orEmpty(),
-                        onValueChange = { value ->
-                            val urls = provider.protocolBaseUrls.toMutableMap()
-                            if (value.isBlank()) urls.remove(protocol) else urls[protocol] = value.trim()
-                            onEdit(provider.withProtocolBaseUrls(urls))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        isError = provider.protocolBaseUrls[protocol]
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { !it.isValidBaseUrl() } == true,
+        var expanded by remember(provider.id) {
+            mutableStateOf(
+                usedProtocols.any { protocol ->
+                    provider.protocolBaseUrls[protocol]?.isNotBlank() == true
+                }
+            )
+        }
+
+        CardGroup {
+            item(
+                onClick = { expanded = !expanded },
+                headlineContent = { Text(stringResource(R.string.setting_provider_page_protocol_base_urls)) },
+                supportingContent = {
+                    Text(stringResource(R.string.setting_provider_page_protocol_base_urls_desc))
+                },
+                trailingContent = {
+                    Icon(
+                        imageVector = if (expanded) HugeIcons.ArrowDown01 else HugeIcons.ArrowRight01,
+                        contentDescription = null,
                     )
+                },
+            )
+            if (expanded) {
+                usedProtocols.forEach { protocol ->
+                    formItem(
+                        headlineContent = {
+                            Text(
+                                stringResource(
+                                    R.string.setting_provider_page_protocol_base_url,
+                                    protocol.displayName(),
+                                )
+                            )
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_provider_page_protocol_base_url_hint))
+                        },
+                    ) {
+                        OutlinedTextField(
+                            value = provider.protocolBaseUrls[protocol].orEmpty(),
+                            onValueChange = { value ->
+                                val urls = provider.protocolBaseUrls.toMutableMap()
+                                if (value.isBlank()) urls.remove(protocol) else urls[protocol] = value.trim()
+                                onEdit(provider.withProtocolBaseUrls(urls))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            isError = provider.protocolBaseUrls[protocol]
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { !it.isValidBaseUrl() } == true,
+                        )
+                    }
                 }
             }
         }

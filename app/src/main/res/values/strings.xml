@@ -993,6 +993,7 @@
   <string name="setting_provider_page_protocol_base_url">%1$s Base Url</string>
   <string name="setting_provider_page_protocol_base_url_hint">Leave empty to use the API base url above</string>
   <string name="setting_provider_page_protocol_base_urls">Protocol Base Urls</string>
+  <string name="setting_provider_page_protocol_base_urls_desc">Only needed when protocols use different addresses</string>
   <string name="setting_provider_page_provider_override">Provider Override</string>
   <string name="setting_provider_page_provider_override_desc">Configure custom provider settings for this specific model. Will inherit common properties from parent provider.</string>
   <string name="setting_provider_page_qr_decode_failed">Failed to parse QR code: %s</string>
