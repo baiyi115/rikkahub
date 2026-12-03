@@ -168,17 +168,18 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 models.mapNotNull {
                     val modelObject = it.jsonObject
 
-                    // 忽略非chat/embedding模型
+                    // 忽略非chat/embedding模型；部分模型不返回 supportedGenerationMethods，无法判断类型，直接跳过
                     val supportedGenerationMethods =
-                        modelObject["supportedGenerationMethods"]?.jsonArray
-                            ?.map { method -> method.jsonPrimitive.content }
-                            .orEmpty()
+                        (modelObject["supportedGenerationMethods"] as? JsonArray)
+                            ?.mapNotNull { method -> method.jsonPrimitiveOrNull?.contentOrNull }
+                            ?: return@mapNotNull null
                     if ("generateContent" !in supportedGenerationMethods && "embedContent" !in supportedGenerationMethods) {
                         return@mapNotNull null
                     }
 
                     val modelId = modelObject["name"]?.jsonPrimitiveOrNull?.contentOrNull
                         ?.substringAfter("/")
+                        ?.takeIf { it.isNotBlank() }
                         ?: return@mapNotNull null
                     Model(
                         modelId = modelId,
