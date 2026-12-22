@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.flow
 import me.rerere.ai.ui.ImageGenerationItem
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.util.HttpException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.uuid.Uuid
 
@@ -400,7 +401,12 @@ internal class MultiProtocolProvider(
 }
 
 /** 只有「换个密钥可能就好了」的 HTTP 失败才切换：鉴权、欠费、限流、服务端临时错误 */
-private fun Throwable.canSwitchCredential(): Boolean =
-    this is ProviderHttpException && isCredentialFailure
+private fun Throwable.canSwitchCredential(): Boolean {
+    val code = (this as? HttpException)?.statusCode ?: return false
+    return code in 400..599 && code !in NON_CREDENTIAL_CODES
+}
+
+// 400 参数错误、404 地址错误、405/406/415 方法或格式不对、422 语义错误：换密钥不会好
+private val NON_CREDENTIAL_CODES = setOf(400, 404, 405, 406, 415, 422)
 
 private const val MAX_PINS = 256
